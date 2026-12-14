@@ -22,7 +22,8 @@ h2{font-size:1.05rem;margin:0;padding:12px 14px 4px}
 .instagram .tela{aspect-ratio:auto;height:640px}
 .tela>*{position:absolute;inset:0;width:100%;height:100%;border:0}
 .barra{display:flex;gap:8px;padding:8px;justify-content:flex-end}
-.barra button,.acoes button{font:600 .9rem Figtree,sans-serif;border:0;border-radius:8px;padding:9px 14px;cursor:pointer;background:var(--ouro);color:#14213d}
+.mais{display:block;margin:auto}
+.barra button,.acoes button,.mais{font:600 .9rem Figtree,sans-serif;border:0;border-radius:8px;padding:9px 14px;cursor:pointer;background:var(--ouro);color:#14213d}
 .player:fullscreen .tela,.player.cheia .tela{flex:1;aspect-ratio:auto;height:auto}
 .player.cheia{position:fixed;inset:0;z-index:9;padding-bottom:env(safe-area-inset-bottom)}
 details,.acoes{padding:6px 14px 12px}
@@ -62,9 +63,13 @@ import("https://www.gstatic.com/firebasejs/13.5.0/firebase-analytics.js")
 
 // Cole aqui a chave da YouTube Data API v3
 const YOUTUBE_API_KEY = "COLE_AQUI";
-// IDs dos canais oficiais (começam com "UC"). Vazio = aceita o que estiver no banco.
-const CANAIS_PERMITIDOS = [];
-// ====================================
+// Canais oficiais: o Início só puxa vídeos do YouTube destes canais
+const CANAL_PRINCIPAL = "UniversalOrgBr"; // Igreja Universal (Portal Universal)
+const OUTROS_CANAIS = [
+  "UCwKOWP7HKHk4v9dlMhGy5yA", // Força Jovem Universal (FJU)
+  "UCZVXfQqvWMcguSUL43NYv0g", // Arimateia
+  "UCIRO4LwUG94KyKOdAcD9Ppg"  // Grupo Calebe
+];
 
 const feed = document.getElementById("feed");
 const el = (tag, props = {}, ...filhos) => {
@@ -184,33 +189,75 @@ function card(v) {
   return post;
 }
 
+async function api(caminho) {
+  const r = await fetch(`https://www.googleapis.com/youtube/v3/${caminho}&key=${YOUTUBE_API_KEY}`);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error?.message ?? r.status);
+  return j;
+}
+
+async function videosDosCanais() {
+  const canais = await Promise.all([
+    api(`channels?part=contentDetails&forHandle=${CANAL_PRINCIPAL}`),
+    api(`channels?part=contentDetails&id=${OUTROS_CANAIS}`)
+  ]);
+  const listas = canais.flatMap(c => c.items ?? []).map(c => c.contentDetails.relatedPlaylists.uploads);
+  const envios = await Promise.allSettled(listas.map(p => api(`playlistItems?part=snippet&maxResults=50&playlistId=${p}`)));
+  if (envios.every(e => e.status === "rejected")) throw envios[0]?.reason ?? new Error("canais não encontrados");
+  return envios.flatMap(e => e.value?.items ?? [])
+    .map(i => i.snippet)
+    .filter(s => !/^(Private|Deleted) video$/.test(s.title))
+    .map(s => ({
+      tipo: "youtube", id: s.resourceId.videoId, url: `https://youtu.be/${s.resourceId.videoId}`,
+      titulo: s.title, descricao: s.description, data: Date.parse(s.publishedAt)
+    }));
+}
+
 let db, fs, pedido = 0;
+async function doBanco(col) {
+  if (!db) {
+    fs = await import("https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js");
+    db = fs.getFirestore(app);
+  }
+  const snap = await fs.getDocs(fs.collection(db, col));
+  return snap.docs.map(d => d.data())
+    .map(d => ({ ...d, ...identificar(d.url), data: (d.criadoEm?.seconds ?? 0) * 1000 }))
+    .filter(v => v.tipo);
+}
+
 async function abrir(col) {
   const atual = ++pedido;
   aviso("Carregando vídeos…");
   try {
-    if (!db) {
-      fs = await import("https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js");
-      db = fs.getFirestore(app);
+    let lista;
+    if (col === "videos") {
+      if (YOUTUBE_API_KEY === "COLE_AQUI") throw new Error("falta colar a chave em YOUTUBE_API_KEY.");
+      // YouTube vem dos canais; do banco entram só os links do Instagram
+      const [youtube, banco] = await Promise.all([videosDosCanais(), doBanco(col).catch(() => [])]);
+      lista = [...youtube, ...banco.filter(v => v.tipo === "instagram")];
+    } else {
+      lista = await doBanco(col);
+      const yt = await dadosYouTube(lista.filter(v => v.tipo === "youtube").map(v => v.id));
+      // o que você escreveu vale mais que o texto do YouTube
+      lista = lista.map(v => {
+        const s = v.tipo === "youtube" && yt[v.id];
+        return s ? { ...v, titulo: v.titulo || s.title, descricao: v.descricao || s.description } : v;
+      });
     }
-    const snap = await fs.getDocs(fs.collection(db, col));
-    let lista = snap.docs.map(d => d.data())
-      .map(d => ({ ...d, ...identificar(d.url) }))
-      .filter(v => v.tipo)
-      .sort((a, b) => (b.criadoEm?.seconds ?? 0) - (a.criadoEm?.seconds ?? 0));
-    const yt = await dadosYouTube(lista.filter(v => v.tipo === "youtube").map(v => v.id));
-    lista = lista.map(v => {
-      const s = v.tipo === "youtube" && yt[v.id];
-      return s ? { ...v, canal: s.channelId, titulo: s.title, descricao: s.description } : v;
-    });
-    // no Início, o filtro de canais bloqueia vídeos de fora
-    if (col === "videos" && CANAIS_PERMITIDOS.length)
-      lista = lista.filter(v => v.tipo !== "youtube" || CANAIS_PERMITIDOS.includes(v.canal));
     if (atual !== pedido) return;
-    lista.length ? feed.replaceChildren(...lista.map(card)) : aviso("Ainda não há vídeos aqui.");
+    if (!lista.length) return aviso("Ainda não há vídeos aqui.");
+    lista.sort((a, b) => b.data - a.data);
+    const mais = el("button", { className: "mais", textContent: "Carregar mais" });
+    let n = 0;
+    mais.onclick = () => {
+      mais.before(...lista.slice(n, n += 10).map(card));
+      if (n >= lista.length) mais.remove();
+    };
+    feed.replaceChildren(mais);
+    mais.onclick();
   } catch (erro) {
     console.error(erro);
-    if (atual === pedido) aviso("Não foi possível carregar. Confira as chaves e as regras do Firestore.");
+    if (atual === pedido) aviso(`Não foi possível carregar: ${erro.message}`);
   }
 }
 
