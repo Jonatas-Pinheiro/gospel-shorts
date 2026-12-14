@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vídeos da Universal</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--fundo:#eef1f7;--card:#fff;--texto:#14213d;--azul:#0b2f6b;--ouro:#e8ae2f}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--fundo:#0a1224;--card:#131f3a;--texto:#eaf0ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fundo);color:var(--texto);font:16px/1.5 Figtree,system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--azul);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 16px 0;text-align:center}
+h1{margin:0;font-size:1.3rem;font-weight:800}
+nav button{background:none;border:0;border-bottom:4px solid transparent;color:#fff;font:600 1rem Figtree,sans-serif;padding:12px 16px;cursor:pointer}
+nav button[aria-selected=true]{border-color:var(--ouro)}
+main{max-width:560px;margin:auto;padding:16px 12px 40px}
+article{background:var(--card);border-radius:14px;overflow:hidden;margin-bottom:20px}
+h2{font-size:1.05rem;margin:0;padding:12px 14px 4px}
+.player{background:#000;display:flex;flex-direction:column}
+.tela{position:relative;aspect-ratio:16/9}
+.instagram .tela{aspect-ratio:auto;height:640px}
+.tela>*{position:absolute;inset:0;width:100%;height:100%;border:0}
+.barra{display:flex;gap:8px;padding:8px;justify-content:flex-end}
+.barra button,.acoes button{font:600 .9rem Figtree,sans-serif;border:0;border-radius:8px;padding:9px 14px;cursor:pointer;background:var(--ouro);color:#14213d}
+.player:fullscreen .tela,.player.cheia .tela{flex:1;aspect-ratio:auto;height:auto}
+.player.cheia{position:fixed;inset:0;z-index:9;padding-bottom:env(safe-area-inset-bottom)}
+details,.acoes{padding:6px 14px 12px}
+summary{cursor:pointer;font-weight:600}
+details p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0}
+.vazio{text-align:center;padding:40px 16px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Vídeos da Universal</h1>
+  <nav>
+    <button data-col="videos" aria-selected="true">Início</button>
+    <button data-col="cristaos" aria-selected="false">Vídeos cristãos</button>
+  </nav>
+</header>
+<main id="feed"></main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAqhT3ktIj5gVuiuxU7RO6_zjwfBe3cDUA",
+  authDomain: "gospelshorts2026.firebaseapp.com",
+  projectId: "gospelshorts2026",
+  storageBucket: "gospelshorts2026.firebasestorage.app",
+  messagingSenderId: "946402031314",
+  appId: "1:946402031314:web:4e670df4ec10c7a0745f0b",
+  measurementId: "G-CL57V9X1GJ"
+};
+const app = initializeApp(firebaseConfig);
+
+// Analytics à parte: se um bloqueador barrar, o site continua funcionando
+import("https://www.gstatic.com/firebasejs/13.5.0/firebase-analytics.js")
+  .then(({ getAnalytics }) => getAnalytics(app))
+  .catch(erro => console.warn("Analytics não carregou", erro));
+
+// Cole aqui a chave da YouTube Data API v3
+const YOUTUBE_API_KEY = "COLE_AQUI";
+// IDs dos canais oficiais (começam com "UC"). Vazio = aceita o que estiver no banco.
+const CANAIS_PERMITIDOS = [];
+// ====================================
+
+const feed = document.getElementById("feed");
+const el = (tag, props = {}, ...filhos) => {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...filhos);
+  return n;
+};
+const aviso = t => feed.replaceChildren(el("p", { className: "vazio", textContent: t }));
+
+function identificar(url = "") {
+  let m = url.match(/(?:youtu\.be\/|[?&]v=|shorts\/|embed\/|live\/)([\w-]{11})/);
+  if (m && /youtu/.test(url)) return { tipo: "youtube", id: m[1] };
+  m = url.match(/instagram\.com\/(?:[\w.]+\/)?(?:p|reel|tv)\/([\w-]+)/);
+  if (m) return { tipo: "instagram", id: m[1] };
+  if (/^https:\/\/.+(\.mp4|\.webm|alt=media)/i.test(url)) return { tipo: "arquivo", id: url };
+  return null;
+}
+
+let ytPronto;
+function apiYouTube() {
+  return ytPronto ??= new Promise(ok => {
+    window.onYouTubeIframeAPIReady = ok;
+    document.head.append(el("script", { src: "https://www.youtube.com/iframe_api" }));
+  });
+}
+
+async function dadosYouTube(ids) {
+  const mapa = {};
+  for (let i = 0; i < ids.length; i += 50) {
+    const r = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${ids.slice(i, i + 50)}&key=${YOUTUBE_API_KEY}`);
+    if (!r.ok) break;
+    (await r.json()).items.forEach(v => mapa[v.id] = v.snippet);
+  }
+  return mapa;
+}
+
+function telaCheia(p) {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  if (p.requestFullscreen) return p.requestFullscreen();
+  p.classList.toggle("cheia"); // iPhone
+}
+
+function criarPlayer(v) {
+  const tela = el("div", { className: "tela" });
+  const barra = el("div", { className: "barra" });
+  const player = el("div", { className: `player ${v.tipo}` }, tela, barra);
+  const botao = (texto, acao) => {
+    const b = el("button", { type: "button", textContent: texto });
+    b.onclick = () => acao(b);
+    barra.append(b);
+    return b;
+  };
+  let montar = () => {};
+
+  if (v.tipo === "youtube") {
+    const alvo = el("div");
+    tela.append(alvo);
+    let yt, pronto = false;
+    const play = botao("Reproduzir", () => pronto && (yt.getPlayerState() === 1 ? yt.pauseVideo() : yt.playVideo()));
+    botao("Ativar som", b => {
+      if (!pronto) return;
+      const mudo = yt.isMuted();
+      mudo ? yt.unMute() : yt.mute();
+      b.textContent = mudo ? "Deixar mudo" : "Ativar som";
+    });
+    montar = async () => {
+      await apiYouTube();
+      yt = new YT.Player(alvo, {
+        videoId: v.id,
+        playerVars: { controls: 0, fs: 0, rel: 0, playsinline: 1, mute: 1, disablekb: 1 },
+        events: {
+          onReady: () => pronto = true,
+          onStateChange: e => play.textContent = e.data === 1 ? "Pausar" : "Reproduzir"
+        }
+      });
+    };
+  } else if (v.tipo === "arquivo") {
+    const video = el("video", { muted: true, playsInline: true, preload: "metadata", src: v.id });
+    tela.append(video);
+    video.onclick = () => video.paused ? video.play() : video.pause();
+    const play = botao("Reproduzir", () => video.onclick());
+    video.onplay = () => play.textContent = "Pausar";
+    video.onpause = () => play.textContent = "Reproduzir";
+    botao("Ativar som", b => {
+      video.muted = !video.muted;
+      b.textContent = video.muted ? "Ativar som" : "Deixar mudo";
+    });
+  } else {
+    // O Instagram controla o som dentro do próprio quadro
+    const legenda = v.descricao ? "" : "captioned/";
+    montar = () => tela.append(el("iframe", {
+      src: `https://www.instagram.com/p/${v.id}/embed/${legenda}`,
+      title: "Vídeo do Instagram", allow: "autoplay; encrypted-media"
+    }));
+  }
+  botao("Tela cheia", () => telaCheia(player));
+
+  // só carrega o vídeo quando ele se aproxima da tela
+  new IntersectionObserver(([e], obs) => {
+    if (e.isIntersecting) { obs.disconnect(); montar(); }
+  }, { rootMargin: "300px" }).observe(player);
+  return player;
+}
+
+function card(v) {
+  const post = el("article");
+  if (v.titulo) post.append(el("h2", { textContent: v.titulo }));
+  post.append(criarPlayer(v));
+  if (v.descricao) post.append(el("details", {}, el("summary", { textContent: "Sobre" }), el("p", { textContent: v.descricao })));
+  const share = el("button", { textContent: "Compartilhar" });
+  share.onclick = async () => {
+    if (navigator.share) return navigator.share({ url: v.url }).catch(() => {});
+    await navigator.clipboard.writeText(v.url);
+    share.textContent = "Link copiado";
+  };
+  post.append(el("div", { className: "acoes" }, share));
+  return post;
+}
+
+let db, fs, pedido = 0;
+async function abrir(col) {
+  const atual = ++pedido;
+  aviso("Carregando vídeos…");
+  try {
+    if (!db) {
+      fs = await import("https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js");
+      db = fs.getFirestore(app);
+    }
+    const snap = await fs.getDocs(fs.collection(db, col));
+    let lista = snap.docs.map(d => d.data())
+      .map(d => ({ ...d, ...identificar(d.url) }))
+      .filter(v => v.tipo)
+      .sort((a, b) => (b.criadoEm?.seconds ?? 0) - (a.criadoEm?.seconds ?? 0));
+    const yt = await dadosYouTube(lista.filter(v => v.tipo === "youtube").map(v => v.id));
+    lista = lista.map(v => {
+      const s = v.tipo === "youtube" && yt[v.id];
+      return s ? { ...v, canal: s.channelId, titulo: s.title, descricao: s.description } : v;
+    });
+    // no Início, o filtro de canais bloqueia vídeos de fora
+    if (col === "videos" && CANAIS_PERMITIDOS.length)
+      lista = lista.filter(v => v.tipo !== "youtube" || CANAIS_PERMITIDOS.includes(v.canal));
+    if (atual !== pedido) return;
+    lista.length ? feed.replaceChildren(...lista.map(card)) : aviso("Ainda não há vídeos aqui.");
+  } catch (erro) {
+    console.error(erro);
+    if (atual === pedido) aviso("Não foi possível carregar. Confira as chaves e as regras do Firestore.");
+  }
+}
+
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(o => o.setAttribute("aria-selected", o === b));
+  abrir(b.dataset.col);
+});
+abrir("videos");
+</script>
+</body>
+</html>
