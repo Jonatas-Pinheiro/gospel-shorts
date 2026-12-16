@@ -247,6 +247,64 @@ button:active{transform:scale(.97)}
   .reveal{opacity:1;transform:none}
 }
 
+
+/* Glassmorphism sutil e leve: contornos translúcidos, sem blur por cartão */
+:root{
+  --glass-fill:rgba(24,23,31,.78);
+  --glass-line:rgba(255,255,255,.14);
+  --glass-highlight:rgba(255,255,255,.08);
+}
+.category{
+  background:linear-gradient(145deg,rgba(255,255,255,.055),rgba(255,255,255,.015)),var(--glass-fill);
+  border-color:var(--glass-line);
+  box-shadow:inset 0 1px 0 var(--glass-highlight);
+}
+.category.active{
+  background:linear-gradient(145deg,rgba(255,255,255,.15),rgba(255,255,255,.035)),var(--purple);
+  border-color:rgba(210,195,255,.42);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 5px 18px rgba(112,68,232,.2);
+}
+.hero,.short-card,.video-thumb{
+  border:1px solid rgba(255,255,255,.16);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 5px 18px rgba(0,0,0,.16);
+}
+.icon-button{
+  background:rgba(255,255,255,.045);
+  border:1px solid rgba(255,255,255,.1);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
+}
+/* Único desfoque da interface: a barra fixa, para manter a grade leve */
+.bottom-nav{
+  background:rgba(16,16,20,.84);
+  border-top:1px solid rgba(255,255,255,.14);
+  box-shadow:0 -8px 28px rgba(0,0,0,.2);
+  -webkit-backdrop-filter:blur(10px);
+  backdrop-filter:blur(10px);
+}
+.create-circle{
+  border:1px solid rgba(255,255,255,.24);
+  background:linear-gradient(145deg,rgba(255,255,255,.16),transparent 68%),var(--purple);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 4px 16px rgba(0,0,0,.34);
+}
+.player{
+  border:1px solid rgba(255,255,255,.16);
+  box-shadow:0 12px 30px rgba(0,0,0,.24),inset 0 1px 0 rgba(255,255,255,.1);
+}
+@media(prefers-reduced-transparency:reduce){
+  .bottom-nav{background:#101014;-webkit-backdrop-filter:none;backdrop-filter:none}
+}
+
+.settings-list{display:grid;gap:12px;margin-top:18px}
+.settings-option{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:16px;border:1px solid var(--glass-line);border-radius:18px;
+  background:linear-gradient(145deg,rgba(255,255,255,.045),rgba(255,255,255,.012)),var(--glass-fill);
+  box-shadow:inset 0 1px 0 var(--glass-highlight);
+}
+.settings-option strong{display:block;font-size:16px}
+.settings-option p{margin:5px 0 0;color:var(--muted);font-size:14px;line-height:1.4}
+.settings-option input{width:48px;height:28px;flex:0 0 auto;accent-color:var(--purple)}
+
 </style>
 </head>
 <body>
@@ -297,8 +355,18 @@ const OUTROS_CANAIS = [
   "UCZVXfQqvWMcguSUL43NYv0g", // Arimateia
   "UCIRO4LwUG94KyKOdAcD9Ppg"  // Grupo Calebe
 ];
-// true = a série Jejum de Daniel mostra só o que você cadastrar na coleção "jejum"
-const SERIE_SO_CURADA = false;
+// Fontes oficiais e trechos que devem aparecer no TÍTULO do vídeo.
+const FONTES_NOVELAS = [
+  { id: "UCu_a6PAzp30Bn2mM-Ll09LA", nome: "RECORD", busca: "Novela Jesus", titulo: "Novela Jesus", cache: "record-novela-jesus" },
+  { handle: "TheChosenSeries", nome: "The Chosen", busca: "The Chosen", titulo: "The Chosen", cache: "the-chosen" }
+];
+const FONTES_JEJUM = [
+  { handle: "UniversalOrgBr", nome: "Igreja Universal", busca: "Excelência da Sabedoria", titulo: "Série — A Excelência da Sabedoria", cache: "universal-excelencia-sabedoria" },
+  { handle: "bispomacedo", nome: "Bispo Edir Macedo", busca: "Excelência da Sabedoria", titulo: "Série — A Excelência da Sabedoria", cache: "bispomacedo-excelencia-sabedoria" },
+  { handle: "otemplodesalomao", nome: "Templo de Salomão", busca: "Excelência da Sabedoria", titulo: "Série — A Excelência da Sabedoria", cache: "templo-excelencia-sabedoria" }
+];
+const CACHE_BUSCAS_YOUTUBE = "gospelshorts-buscas-canais-v1";
+const CACHE_BUSCAS_TTL = 6 * 60 * 60 * 1000;
 
 let videos = [], curtos = [], longos = [], novelas = [], cristaos = [], serie = [], falha = "";
 const CORES = ["#85400e", "#24477f", "#542576", "#315b39", "#7c3038"];
@@ -328,6 +396,71 @@ async function api(caminho) {
   const j = await r.json();
   if (!r.ok) throw new Error(j.error?.message ?? r.status);
   return j;
+}
+function normalizarTitulo(texto="") {
+  return String(texto).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("pt-BR").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+}
+function tituloContem(titulo, trecho) {
+  return normalizarTitulo(titulo).includes(normalizarTitulo(trecho));
+}
+function lerCacheBuscas(){
+  try { return JSON.parse(localStorage.getItem(CACHE_BUSCAS_YOUTUBE) || "{}"); }
+  catch { return {}; }
+}
+function salvarCacheBusca(chave, videos){
+  try {
+    const cache=lerCacheBuscas();
+    cache[chave]={ ate:Date.now()+CACHE_BUSCAS_TTL, videos };
+    localStorage.setItem(CACHE_BUSCAS_YOUTUBE,JSON.stringify(cache));
+  } catch {}
+}
+async function idDoCanal(fonte){
+  if(fonte.id)return fonte.id;
+  const dados=await api(`channels?part=id&forHandle=${encodeURIComponent(fonte.handle)}`);
+  const id=dados.items?.[0]?.id;
+  if(!id)throw new Error(`Canal não encontrado: ${fonte.nome}`);
+  return id;
+}
+async function videosDaFonte(fonte){
+  const cache=lerCacheBuscas()[fonte.cache];
+  if(cache?.ate>Date.now()&&Array.isArray(cache.videos))return cache.videos;
+
+  const channelId=await idDoCanal(fonte);
+  const achados=[];
+  const ids=new Set();
+  let pageToken="", pagina=0;
+  do{
+    const params=new URLSearchParams({
+      part:"snippet",type:"video",channelId,maxResults:"50",
+      q:`"${fonte.busca}"`,order:"date"
+    });
+    if(pageToken)params.set("pageToken",pageToken);
+    const dados=await api(`search?${params.toString()}`);
+    for(const item of dados.items||[]){
+      const id=item.id?.videoId, snippet=item.snippet||{};
+      if(!id||ids.has(id)||snippet.channelId!==channelId||!tituloContem(snippet.title,fonte.titulo))continue;
+      ids.add(id);
+      achados.push({
+        tipo:"youtube",id,url:`https://youtu.be/${id}`,titulo:snippet.title,
+        descricao:snippet.description,canal:snippet.channelTitle,channelId,
+        data:Date.parse(snippet.publishedAt),
+        img:snippet.thumbnails?.high?.url||snippet.thumbnails?.medium?.url||snippet.thumbnails?.default?.url||""
+      });
+    }
+    pageToken=dados.nextPageToken||"";
+    pagina++;
+  }while(pageToken&&pagina<10); // YouTube limita buscas a no máximo 500 resultados.
+
+  salvarCacheBusca(fonte.cache,achados);
+  return achados;
+}
+async function videosDasFontes(fontes){
+  const lotes=await Promise.all(fontes.map(fonte=>videosDaFonte(fonte).catch(erro=>{
+    if(!falha)falha=`Não foi possível consultar ${fonte.nome} no YouTube: ${erro.message}`;
+    return [];
+  })));
+  return [...new Map(lotes.flat().map(video=>[video.id,video])).values()];
 }
 async function videosDosCanais() {
   const canais = await Promise.all([
@@ -403,19 +536,26 @@ function diversificar(lista) {
 async function carregar() {
   feed.innerHTML = '<div class="empty">Carregando vídeos…</div>';
   const banco = c => doBanco(c).catch(() => []);
-  const canais = YOUTUBE_API_KEY === "COLE_AQUI" ? Promise.reject(new Error("falta colar a chave do YouTube no arquivo.")) : videosDosCanais();
-  const [yt, vi, cr, no, je] = await Promise.all([canais.catch(e => (falha = e.message, [])), banco("videos"), banco("cristaos"), banco("novelas"), banco("jejum")]);
-  const [pool, crist, nov, jej] = await Promise.all([[...yt, ...vi.filter(x => x.tipo === "instagram")].filter(x => x.ao !== "upcoming"), cr, no, je].map(detalhar));
-  const conv = l => l.map(paraApp);
-  videos = conv(pool);
-  curtos = diversificar(videos.filter(v => v.type === "short"));
-  longos = diversificar(videos.filter(v => v.type !== "short"));
-  cristaos = conv(crist).sort((a, b) => b.t - a.t);
-  novelas = conv(nov).sort((a, b) => b.t - a.t);
-  // Série: o que você cadastrou em "jejum" + vídeos dos canais que citam o Jejum de Daniel e um dos dois bispos
-  const texto = v => `${v.title} ${v.description}`;
-  const auto = SERIE_SO_CURADA ? [] : videos.filter(v => /jejum de daniel/i.test(texto(v)) && /edir macedo|renato cardoso/i.test(texto(v)));
-  serie = [...new Map([...conv(jej), ...auto].map(v => [v.id, v])).values()].sort((a, b) => b.t - a.t);
+  const chavePronta=Boolean(YOUTUBE_API_KEY.trim()&&YOUTUBE_API_KEY!=="COLE_AQUI");
+  if(!chavePronta)falha="Adicione uma chave da YouTube Data API v3 para carregar os vídeos oficiais dos canais.";
+  const canais=chavePronta?videosDosCanais().catch(e=>(falha=e.message,[])):Promise.resolve([]);
+  const [yt,vi,cr,novelasYT,jejumYT]=await Promise.all([
+    canais,banco("videos"),banco("cristaos"),
+    chavePronta?videosDasFontes(FONTES_NOVELAS):Promise.resolve([]),
+    chavePronta?videosDasFontes(FONTES_JEJUM):Promise.resolve([])
+  ]);
+  const [pool,crist,nov,jej]=await Promise.all([
+    detalhar([...yt,...vi.filter(x=>x.tipo==="instagram")].filter(x=>x.ao!=="upcoming")),
+    detalhar(cr),detalhar(novelasYT),detalhar(jejumYT)
+  ]);
+  const conv=l=>l.map(paraApp);
+  videos=conv(pool);
+  curtos=diversificar(videos.filter(v=>v.type==="short"));
+  longos=diversificar(videos.filter(v=>v.type!=="short"));
+  cristaos=conv(crist).sort((a,b)=>b.t-a.t);
+  // Estas duas categorias agora vêm somente das fontes oficiais e títulos pedidos.
+  novelas=conv(nov).sort((a,b)=>b.t-a.t);
+  serie=conv(jej).sort((a,b)=>b.t-a.t);
   renderFeed();
 }
 const todosOsVideos = () => [...new Map([...videos, ...cristaos, ...novelas, ...serie].map(v => [v.id, v])).values()];
@@ -443,7 +583,16 @@ function emptyState(title="Nenhum conteúdo encontrado"){
 }
 
 let activeCategory="Início";
+let categoryVisibleLimit=40;
 let activeModalVideo=null;
+const SETTINGS_KEY="gospelshorts-settings-v1";
+function readSettings(){
+  try{return {landscapeVideos:true,...JSON.parse(localStorage.getItem(SETTINGS_KEY)||"{}")};}
+  catch{return {landscapeVideos:true};}
+}
+function saveSettings(settings){
+  try{localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings));}catch{}
+}
 let saved=JSON.parse(localStorage.getItem("gospelshorts-saved2")||"[]");
 
 const icons={
@@ -456,7 +605,8 @@ const icons={
   plus:'<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   bookmark:'<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>',
   close:'<svg viewBox="0 0 24 24"><path d="m18 6-12 12M6 6l12 12"/></svg>',
-  eye:'<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>'
+  eye:'<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>',
+  settings:'<svg viewBox="0 0 24 24"><path d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h9m4 0h3"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/></svg>'
 };
 
 function safe(text){
@@ -510,6 +660,7 @@ function renderCategories(){
   categoriesEl.querySelectorAll("[data-category]").forEach(button=>{
     button.addEventListener("click",()=>{
       activeCategory=button.dataset.category;
+      categoryVisibleLimit=40;
       renderCategories();
       renderFeed();
       window.scrollTo({top:0,behavior:"smooth"});
@@ -584,7 +735,8 @@ function renderFeed(){
     const [lista,icone,titulo]=mapa[activeCategory];
     const corpo=!lista.length?emptyState("Ainda não há conteúdos nesta categoria")
       :activeCategory==="Shorts"?`<div class="shorts-row wrap">${lista.slice(0,60).map(shortCard).join("")}</div>`
-      :`<div class="video-list">${lista.slice(0,40).map(videoRow).join("")}</div>`;
+      :`<div class="video-list">${lista.slice(0,categoryVisibleLimit).map(videoRow).join("")}</div>
+        ${lista.length>categoryVisibleLimit?'<button class="see-more" data-load-more>Carregar mais vídeos <span>›</span></button>':""}`;
     feed.innerHTML=`${aviso}<section class="section">${sectionHeader(icone,titulo,false)}${corpo}</section>`;
   }
 
@@ -594,9 +746,16 @@ function renderFeed(){
   feed.querySelectorAll("[data-see-more]").forEach(button=>{
     button.addEventListener("click",()=>{
       activeCategory=button.dataset.seeMore||"Shorts";
+      categoryVisibleLimit=40;
       renderCategories();
       renderFeed();
       window.scrollTo({top:0,behavior:"smooth"});
+    });
+  });
+  feed.querySelectorAll("[data-load-more]").forEach(button=>{
+    button.addEventListener("click",()=>{
+      categoryVisibleLimit+=40;
+      renderFeed();
     });
   });
   prepareMotion();
@@ -612,6 +771,7 @@ function openModal(content){
 }
 function closeModal(){
   if(modal.hidden)return;
+  releaseVideoOrientation();
   if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
   modal.classList.add("closing");
   window.setTimeout(()=>{
@@ -628,6 +788,31 @@ function playerHtml(v){
   if(v.file)return `<div class="player"><video src="${safe(v.file)}" title="${t}" controls controlslist="nodownload" playsinline autoplay style="width:100%;height:100%;background:#000"></video></div>`;
   return `<div class="player" style="display:grid;place-items:center;color:#aaa"><span>Vídeo indisponível</span></div>`;
 }
+let landscapeRequestId=0;
+let videoOrientationLocked=false;
+function lockVideoLandscape(){
+  const requestId=++landscapeRequestId;
+  const orientation=screen.orientation;
+  if(!orientation||typeof orientation.lock!=="function")return;
+  try{
+    const result=orientation.lock("landscape");
+    if(result&&typeof result.then==="function"){
+      result.then(()=>{
+        if(requestId===landscapeRequestId)videoOrientationLocked=true;
+        else orientation.unlock?.();
+      }).catch(()=>{});
+    }else{
+      videoOrientationLocked=true;
+    }
+  }catch{}
+}
+function releaseVideoOrientation(){
+  landscapeRequestId++;
+  if(!videoOrientationLocked)return;
+  try{screen.orientation?.unlock?.()}catch{}
+  videoOrientationLocked=false;
+}
+
 function openVideo(id){
   const video=getById(id);
   if(!video){
@@ -646,9 +831,20 @@ function openVideo(id){
   `);
   modalContent.querySelector("#save-current").addEventListener("click",()=>toggleSaved(video.id));
 
-  // Entra em tela cheia assim que o vídeo abre (o toque no card libera o recurso).
+  // Mantém a entrada em tela cheia existente. Para vídeos normais, tenta paisagem
+  // após o fullscreen, que é exigido por alguns navegadores móveis.
   const playerEl=modalContent.querySelector(".player");
-  if(playerEl&&playerEl.requestFullscreen)playerEl.requestFullscreen().catch(()=>{});
+  let fullscreenRequest=null;
+  if(playerEl&&playerEl.requestFullscreen){
+    try{fullscreenRequest=playerEl.requestFullscreen()}catch{}
+  }
+  if(video.type==="video"&&readSettings().landscapeVideos){
+    if(fullscreenRequest&&typeof fullscreenRequest.then==="function"){
+      fullscreenRequest.then(lockVideoLandscape).catch(lockVideoLandscape);
+    }else{
+      lockVideoLandscape();
+    }
+  }
 }
 
 function openSearch(){
@@ -689,21 +885,29 @@ function openSaved(){
   `);
   modalContent.querySelectorAll("[data-video]").forEach(button=>button.addEventListener("click",()=>openVideo(button.dataset.video)));
 }
-function openCristaos(){
+function openSettings(){
+  const settings=readSettings();
   openModal(`
     <button class="close" data-close>${icons.close} Voltar</button>
-    <h2>Vídeos cristãos</h2>
-    <div class="modal-list">${cristaos.length?cristaos.map(videoRow).join(""):emptyState("Os vídeos cristãos serão publicados em breve")}</div>
+    <h2>Configurações</h2>
+    <div class="settings-list">
+      <label class="settings-option" for="setting-landscape-videos">
+        <span><strong>Rotação automática</strong><p>Abre vídeos normais em paisagem. Shorts permanecem em retrato.</p></span>
+        <input id="setting-landscape-videos" type="checkbox" ${settings.landscapeVideos?"checked":""}>
+      </label>
+    </div>
   `);
-  modalContent.querySelectorAll("[data-video]").forEach(button=>button.addEventListener("click",()=>openVideo(button.dataset.video)));
+  modalContent.querySelector("#setting-landscape-videos").addEventListener("change",event=>{
+    saveSettings({...readSettings(),landscapeVideos:event.target.checked});
+    showToast(event.target.checked?"Rotação automática ativada.":"Rotação automática desativada.");
+  });
 }
 
 function renderBottomNav(active="inicio"){
   bottomNav.innerHTML=`
     <button class="nav-item ${active==="inicio"?"active":""}" data-nav="inicio">${icons.home}<span>Início</span></button>
-    <button class="nav-item ${active==="explorar"?"active":""}" data-nav="explorar">${icons.search}<span>Explorar</span></button>
-    <button class="nav-item create" data-nav="cristaos"><span class="create-circle">${icons.plus}</span><span>Cristãos</span></button>
     <button class="nav-item ${active==="salvos"?"active":""}" data-nav="salvos">${icons.bookmark}<span>Salvos</span></button>
+    <button class="nav-item ${active==="configuracoes"?"active":""}" data-nav="configuracoes">${icons.settings}<span>Configurações</span></button>
   `;
   bottomNav.querySelectorAll("[data-nav]").forEach(button=>{
     button.addEventListener("click",()=>{
@@ -711,21 +915,16 @@ function renderBottomNav(active="inicio"){
       if(destination==="inicio"){
         activeCategory="Início";renderCategories();renderFeed();renderBottomNav("inicio");
         closeModal();window.scrollTo({top:0,behavior:"smooth"});
-      }else if(destination==="explorar"){
-        renderBottomNav("explorar");openSearch();
       }else if(destination==="salvos"){
         renderBottomNav("salvos");openSaved();
       }else{
-        openCristaos();
+        renderBottomNav("configuracoes");openSettings();
       }
     });
   });
 }
 
-document.querySelector("#open-search").addEventListener("click",()=>{
-  renderBottomNav("explorar");
-  openSearch();
-});
+document.querySelector("#open-search").addEventListener("click",openSearch);
 document.addEventListener("keydown",event=>{
   if(event.key==="Escape"&&!modal.hidden)closeModal();
 });
